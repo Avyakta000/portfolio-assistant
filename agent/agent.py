@@ -3,6 +3,7 @@ Portfolio Assistant Agent with RAG and feedback collection.
 This defines the workflow graph, state, tools, nodes and edges.
 """
 
+import json
 from typing_extensions import Literal
 from typing import cast
 from langchain_openai import ChatOpenAI
@@ -19,7 +20,7 @@ from datetime import datetime, timezone, timedelta
 from agent.vectorstore import search_documents
 from agent.database import save_feedback_to_db
 from langgraph.graph import MessagesState
-
+from langgraph.types import interrupt
 
 class AgentState(MessagesState):
     """
@@ -27,6 +28,7 @@ class AgentState(MessagesState):
     Adds custom fields for document retrieval and feedback.
     """
     status: str = ""
+    feedback_data: dict = {}
 
 
 @tool
@@ -105,19 +107,6 @@ async def chat_node(state: AgentState, config: RunnableConfig):
         "messages": [*state["messages"], response],
     } 
 
-async def interrupt_node(state: AgentState, config: RunnableConfig) -> dict:
-    """
-    Human-in-the-loop node for feedback confirmation.
-    Waits for user response via ToolMessage with CONFIRM/CANCEL.
-    """
-    # state["status"] = "Waiting for feedback confirmation..."
-    # await copilotkit_emit_state(config, state)
-
-    # # This is an interrupt point - execution pauses here
-    # # The workflow will resume when the user provides ToolMessage with CONFIRM/CANCEL
-    return state
-
-
 async def process_feedback_node(state: AgentState, config: RunnableConfig) -> dict:
     """
     Process the user's confirmation/cancellation and save to database if confirmed.
@@ -125,62 +114,37 @@ async def process_feedback_node(state: AgentState, config: RunnableConfig) -> di
     messages = state.get("messages", [])
     state["status"] = "Processing feedback..."
     print(f"Processing feedback with messages: {messages}")
-    # Check if we have a ToolMessage response
-    if messages and isinstance(messages[-1], ToolMessage):
-        tool_msg = cast(ToolMessage, messages[-1])
-        print(f"Processing tool message: {tool_msg.content}")
-        # Handle CANCEL
-        if tool_msg.content == "CANCEL":
-            cancel_msg = AIMessage(content="Cancelled the operation.")
-            await copilotkit_emit_message(config, cancel_msg.content)
+    state["feedback_data"] = interrupt({ "type": "approval", "content": "please approve" })
+    print(f"Feedback data extracted: {state['feedback_data']}")
 
-        # Handle CONFIRM
-        elif tool_msg.content == "CONFIRM":
-            # Get the tool call from the AI message (2nd to last)
-            last_ai_message = cast(AIMessage, messages[-2])
-            tool_call = last_ai_message.tool_calls[0]
-            tool_args = tool_call["args"]
+    try:
+        feedback_json = state["feedback_data"]
+        if isinstance(feedback_json, str):
+           feedback_json = json.loads(feedback_json)
 
-            # Extract feedback parameters
-            stars = tool_args.get("stars")
-            comment = tool_args.get("comment", "")
-            name = tool_args.get("name", "")
+        feedback_id = save_feedback_to_db(
+           stars=feedback_json.get("stars"),
+           comment=feedback_json.get("comment", ""),
+           name=feedback_json.get("name", "")
+        )
 
-            state["status"] = "Saving feedback..."
-            await copilotkit_emit_state(config, state)
-
-            try:
-                feedback_id = save_feedback_to_db(
-                    stars=stars,
-                    comment=comment if comment else None,
-                    name=name if name else None
-                )
-
-                # Create success message
-                success_msg = AIMessage(
-                    content=f"Thank you for your {stars}-star feedback! Your input helps us improve. (ID: {feedback_id})"
-                )
+        print(f"Feedback saved with ID: {feedback_id}")
+        #         # Create success message
+        # success_msg = AIMessage(
+        #             content=f"Thank you for your feedback! Your input helps us improve. (Feedback ID: {feedback_id})"
+        #         )
 
                 # Remove the CONFIRM tool message and add success message
-                if messages[-1].content == "CONFIRM":
-                    state["messages"].pop(-1)
+                   
+                    # state["messages"].pop(-1)
 
-                await copilotkit_emit_message(config, success_msg.content)
+        await copilotkit_emit_message(config, "feedback processed successfully")
+        return state
 
-            except Exception as e:
-                error_msg = AIMessage(content=f"Error saving feedback: {str(e)}")
-                await copilotkit_emit_message(config, error_msg.content)
-                return state
-
-        else:
-
-            print(f"DEBUG: Unrecognized tool message content: {tool_msg.content}")
-            # No clear decision
-            no_decision_msg = AIMessage(content="No decision was made.")
-            await copilotkit_emit_message(config, no_decision_msg.content)
-            return state
-
-    return state
+    except Exception as e:
+        print(f"Error saving feedback: {e}")
+        await copilotkit_emit_message(config, e)
+        return state
 
 
 async def route(state: AgentState, config: RunnableConfig):
@@ -197,7 +161,7 @@ async def route(state: AgentState, config: RunnableConfig):
             state["status"] = f"Using tool {tool_name}"
             await copilotkit_emit_state(config, state)
             if tool_name in ["show_feedback_form"]:
-                return "interrupt_node"
+                return "process_feedback_node"
             return "tool_node"
     return END
 
@@ -207,7 +171,6 @@ workflow = StateGraph(AgentState)
 # Add nodes
 workflow.add_node("chat_node", chat_node)
 workflow.add_node("tool_node", ToolNode(tools=tools))
-workflow.add_node("interrupt_node", interrupt_node)
 workflow.add_node("process_feedback_node", process_feedback_node)
 
 # Set entry point
@@ -216,17 +179,15 @@ workflow.set_entry_point("chat_node")
 # Add edges
 workflow.add_edge("tool_node", "chat_node")
 workflow.add_edge("process_feedback_node", "chat_node")
-workflow.add_edge("interrupt_node", "process_feedback_node")
 
 # Add conditional edges from chat_node
 workflow.add_conditional_edges(
     "chat_node",
      route,
-    ['tool_node', 'interrupt_node', END]
+    ['tool_node', 'process_feedback_node', END]
 )
 
 # Compile the workflow graph with checkpointer and interrupt
 graph = workflow.compile(
     checkpointer=MemorySaver(),
-    interrupt_after=["interrupt_node"]
 )
