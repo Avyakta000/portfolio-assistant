@@ -63,7 +63,7 @@ def show_feedback_form(stars: int, comment: str = "", name: str = "") -> str:
     """
     This tool is used to show feedback form to submit user feedback.
     """
-
+    
 # List of backend tools
 tools = [search_knowledge_base, show_feedback_form]
 
@@ -108,45 +108,76 @@ async def chat_node(state: AgentState, config: RunnableConfig):
     } 
 
 async def process_feedback_node(state: AgentState, config: RunnableConfig) -> dict:
-    """
-    Process the user's confirmation/cancellation and save to database if confirmed.
-    """
+    """Process user feedback and save to database"""
     messages = state.get("messages", [])
     state["status"] = "Processing feedback..."
-    print(f"Processing feedback with messages: {messages}")
-    state["feedback_data"] = interrupt({ "type": "approval", "content": "please approve" })
-    print(f"Feedback data extracted: {state['feedback_data']}")
-
+    
+    # Helper function to get tool_call_id
+    def get_last_tool_call_id():
+        for msg in reversed(messages):
+            if isinstance(msg, AIMessage) and msg.tool_calls:
+                return msg.tool_calls[0]["id"]
+        return "unknown"
+    
+    # Trigger interrupt to collect feedback
+    state["feedback_data"] = interrupt({
+        "type": "feedback",
+        "content": "please provide your feedback",
+    })
+    
+    tool_call_id = get_last_tool_call_id()    
+    
     try:
         feedback_json = state["feedback_data"]
         if isinstance(feedback_json, str):
-           feedback_json = json.loads(feedback_json)
-
+            feedback_json = json.loads(feedback_json)
+        print(f"DEBUG - Parsed feedback_json: {feedback_json}")
+        
+        # Extract values properly (no trailing commas!)
+        stars = feedback_json.get("stars")
+        comment = feedback_json.get("comment", "")
+        name = feedback_json.get("name", "")
+        
         feedback_id = save_feedback_to_db(
-           stars=feedback_json.get("stars"),
-           comment=feedback_json.get("comment", ""),
-           name=feedback_json.get("name", "")
+            stars=stars,
+            comment=comment,
+            name=name
         )
-
-        print(f"Feedback saved with ID: {feedback_id}")
-        #         # Create success message
-        # success_msg = AIMessage(
-        #             content=f"Thank you for your feedback! Your input helps us improve. (Feedback ID: {feedback_id})"
-        #         )
-
-                # Remove the CONFIRM tool message and add success message
-                   
-                    # state["messages"].pop(-1)
-
-        await copilotkit_emit_message(config, "feedback processed successfully")
-        return state
-
+        
+        # Only return ToolMessage - let LLM craft the response
+        tool_response = ToolMessage(
+            content=json.dumps({
+                "status": "success",
+                "feedback_id": feedback_id,
+                "message": f"✅ Feedback recorded successfully (Feedback ID: {feedback_id})."
+                "feedback_data": feedback_json
+            }),
+            tool_call_id=tool_call_id
+        )
+        
+        return {
+            **state,
+            "messages": [*state["messages"], tool_response],
+            "status": "Feedback recorded"
+        }
+        
     except Exception as e:
         print(f"Error saving feedback: {e}")
-        await copilotkit_emit_message(config, e)
-        return state
-
-
+        
+        tool_response = ToolMessage(
+            content=json.dumps({
+                "status": "error",
+                "message": "❌ Error processing feedback. Please try again later."
+            }),
+            tool_call_id=tool_call_id
+        )
+        
+        return {
+            **state,
+            "messages": [*state["messages"], tool_response],
+            "status": "Error processing feedback"
+        }
+        
 async def route(state: AgentState, config: RunnableConfig):
     """Route after the chat node."""
     messages = state.get("messages", [])
