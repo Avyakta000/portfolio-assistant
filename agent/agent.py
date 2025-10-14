@@ -149,7 +149,7 @@ async def process_feedback_node(state: AgentState, config: RunnableConfig) -> di
             content=json.dumps({
                 "status": "success",
                 "feedback_id": feedback_id,
-                "message": f"✅ Feedback recorded successfully (Feedback ID: {feedback_id})."
+                "message": f"✅ Feedback recorded successfully (Feedback ID: {feedback_id}).",
                 "feedback_data": feedback_json
             }),
             tool_call_id=tool_call_id

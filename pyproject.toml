@@ -7,8 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "copilotkit>=0.1.67",
     "fastapi>=0.115.14",
-    "langchain>=0.3.0",
-    "langchain-openai>=0.3.35",
+    "langchain[openai]>=0.3.0",
     "langchain-pinecone>=0.2.0",
     "pinecone-client>=6.0.0",
     "psycopg2-binary>=2.9.11",
@@ -17,4 +16,6 @@ dependencies = [
     "sqlalchemy>=2.0.44",
     "uvicorn[standard]>=0.37.0",
     "pypdf>=5.0.0",
+    "langgraph-cli[inmem]>=0.4.3",
+    "langgraph>=0.6.10",
 ]

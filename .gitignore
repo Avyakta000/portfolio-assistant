@@ -66,3 +66,6 @@ tmp/
 .mypy_cache/
 .dmypy.json
 dmypy.json
+
+# LangGraph
+.langgraph_api
