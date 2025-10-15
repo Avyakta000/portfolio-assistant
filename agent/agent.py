@@ -59,9 +59,10 @@ def search_knowledge_base(query: str) -> str:
 
 
 @tool
-def show_feedback_form(stars: int, comment: str = "", name: str = "") -> str:
+def show_feedback_form(stars: int, comment: str = "", name: str = "", email: str = "") -> str:
     """
     This tool is used to show feedback form to submit user feedback.
+    Optional fields: comment, name, email
     """
     
 # List of backend tools
@@ -132,16 +133,18 @@ async def process_feedback_node(state: AgentState, config: RunnableConfig) -> di
         if isinstance(feedback_json, str):
             feedback_json = json.loads(feedback_json)
         print(f"DEBUG - Parsed feedback_json: {feedback_json}")
-        
-        # Extract values properly (no trailing commas!)
+
+        # Extract values including email
         stars = feedback_json.get("stars")
         comment = feedback_json.get("comment", "")
         name = feedback_json.get("name", "")
-        
+        email = feedback_json.get("email", "")
+
         feedback_id = save_feedback_to_db(
             stars=stars,
             comment=comment,
-            name=name
+            name=name,
+            email=email
         )
         
         # Only return ToolMessage - let LLM craft the response
