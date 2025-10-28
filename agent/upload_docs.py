@@ -28,7 +28,8 @@ def _get_loader(file_path: Path):
     if file_ext == ".pdf":
         return PyPDFLoader(str(file_path))
     elif file_ext == ".txt":
-        return TextLoader(str(file_path))
+        # Auto-detect encoding to avoid UnicodeDecodeError on various text encodings
+        return TextLoader(str(file_path), autodetect_encoding=True)
     else:
         raise ValueError(
             f"Unsupported file type: {file_ext}. "
@@ -65,7 +66,16 @@ def process_document(
     try:
         # Load document
         loader = _get_loader(file_path_obj)
-        documents = loader.load()
+        try:
+            documents = loader.load()
+        except Exception as e:
+            # Provide clearer hint for text file encoding issues
+            if file_path_obj.suffix.lower() == ".txt":
+                raise DocumentUploadError(
+                    f"Failed to load text file. Ensure the file is readable and not empty. "
+                    f"Tried auto-detecting encoding. Original error: {str(e)}"
+                ) from e
+            raise
 
         # Add upload timestamp to metadata
         upload_time = datetime.utcnow().isoformat()
